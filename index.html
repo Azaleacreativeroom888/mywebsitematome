@@ -1799,12 +1799,12 @@
 <script>
 // ─── 全サイトデータ（フラッシュカード用）───
 const ALL_SITES = [];
+const _seenHref = new Set();
 document.querySelectorAll('.link-card').forEach(card => {
   const name = card.querySelector('.link-name')?.textContent;
   const desc = card.querySelector('.link-desc')?.textContent;
   const icon = card.querySelector('.link-icon')?.textContent;
   const href = card.getAttribute('href');
-  // セクションラベルを探す（直近の sec-sub か sec-title-text）
   let cat = '';
   let el = card.closest('.link-grid');
   if (el) {
@@ -1817,14 +1817,67 @@ document.querySelectorAll('.link-card').forEach(card => {
     }
     if (!cat) cat = document.querySelector('.sec-title-text')?.textContent ?? '';
   }
-  if (name && href) ALL_SITES.push({ name, desc, icon: icon?.trim(), href, cat });
+  // 同じURLが2回載っていても1枚だけ数える
+  if (name && href && !_seenHref.has(href)) {
+    _seenHref.add(href);
+    ALL_SITES.push({ name, desc, icon: icon?.trim(), href, cat });
+  }
 });
 
+// ─── 山札方式（一周するまで同じサイトは出ない）───
+const STORE_KEY = 'azalea_pick_deck_v1';
 let pickCount = 4;
+let deck  = [];   // 残りの山札（hrefの配列）
+let round = 1;    // 何周目か
+
+function shuffleArray(arr) {
+  // Fisher–Yates（偏りの少ないシャッフル）
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function loadDeck() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE_KEY));
+    if (s && Array.isArray(s.deck)) {
+      const valid = new Set(ALL_SITES.map(x => x.href));
+      deck  = s.deck.filter(h => valid.has(h));   // 削除されたサイトを除く
+      round = s.round || 1;
+    }
+  } catch (e) {}
+}
+
+function saveDeck() {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify({ deck, round }));
+  } catch (e) {}
+}
+
+function refill(exclude = []) {
+  // 新しい周：直前に引いたカードは除いて山札を作る（同じ画面での重複防止）
+  deck = shuffleArray(
+    ALL_SITES.map(s => s.href).filter(h => !exclude.includes(h))
+  );
+  round++;
+}
+
+function draw(n) {
+  const picked = [];
+  while (picked.length < n && picked.length < ALL_SITES.length) {
+    if (deck.length === 0) refill(picked);
+    if (deck.length === 0) break;
+    picked.push(deck.pop());
+  }
+  return picked.map(h => ALL_SITES.find(s => s.href === h));
+}
 
 function shuffle() {
-  const pool = [...ALL_SITES].sort(() => Math.random() - 0.5).slice(0, pickCount);
-  render(pool);
+  render(draw(pickCount));
+  saveDeck();
 }
 
 function changeCount(delta) {
@@ -1850,12 +1903,20 @@ function render(items) {
       <span class="fc-arrow">›</span>`;
     d.appendChild(a);
   });
+  const done = ALL_SITES.length - deck.length;
   document.getElementById('fcCount').textContent =
-    `全 ${ALL_SITES.length} サイトからランダムに ${pickCount} 件を表示`;
+    `${round}周目：全 ${ALL_SITES.length} サイト中 ${done} 件を表示済み（残り ${deck.length} 件）`;
 }
 
 // 初回
-window.addEventListener('DOMContentLoaded', () => shuffle());
+window.addEventListener('DOMContentLoaded', () => {
+  loadDeck();
+  if (deck.length === 0) {           // 初めて開いた or 保存データなし
+    deck = shuffleArray(ALL_SITES.map(s => s.href));
+    round = 1;
+  }
+  shuffle();
+});
 </script>
 
 </body>
